@@ -267,7 +267,9 @@ pub fn tx_shape(
     let depths: Vec<u32> = tx
         .input
         .iter()
-        .filter_map(|i| taproot_script_path_depth(&i.witness))
+        .zip(&input_types)
+        .filter(|(_, t)| **t == OutputType::P2tr)
+        .filter_map(|(i, _)| taproot_script_path_depth(&i.witness))
         .collect();
     let taproot_max_merkle_depth = depths.iter().copied().max().unwrap_or(0);
     let taproot_script_path_input_count = depths.len() as u32;
@@ -1444,7 +1446,8 @@ fn tapscript_and_control(witness: &bitcoin::Witness) -> Option<(&[u8], &[u8])> {
     Some((items[control_idx - 1], items[control_idx]))
 }
 
-/// A control block is `33 + 32k` bytes for merkle depth `k`.
+/// A control block is `33 + 32k` bytes for merkle depth `k`. Only for a P2TR prevout:
+/// a P2WPKH witness also ends in 33 bytes, its public key.
 fn taproot_script_path_depth(witness: &bitcoin::Witness) -> Option<u32> {
     let (_tapscript, control) = tapscript_and_control(witness)?;
     let len = control.len();
@@ -2149,6 +2152,15 @@ mod tests {
         bad.push(vec![0xacu8; 1]);
         bad.push(vec![0xc0u8; 40]);
         assert_eq!(super::taproot_script_path_depth(&bad), None);
+    }
+
+    #[test]
+    fn a_segwit_key_is_not_a_control_block() {
+        let mut tx = crate::vector::tests_support::taproot_key_path_tx();
+        tx.input[0].witness = bitcoin::Witness::from_slice(&[vec![0u8; 71], vec![2u8; 33]]);
+        let block = crate::vector::tests_support::block_with(tx.clone(), 900_000);
+        let shape = tx_shape(&tx, &block, &AuxFlags::default(), &BlockContext::default());
+        assert_eq!(shape.taproot_script_path_input_count, 0.0);
     }
 
     #[test]
