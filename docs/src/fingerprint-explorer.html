@@ -776,7 +776,7 @@ const TYPE_INDEX_LABELS = {
 };
 const ORDINAL_LABELS = {
   ecdsa_sigs_index: { "0": "none", "1": "one", "2": "few", "3": "many" },
-  input_age_index: { "0": "same_block", "1": "<=6", "2": "<=144", "3": "older", "4": "indeterminate" },
+  input_age_index: { "0": "same_block", "1": "<6", "2": "<144", "3": "older", "4": "indeterminate" },
   output_structure_index: { "0": "single", "1": "double", "2": "multi", "3": "unknown" },
   feerate_bucket_index: {
     "0": "r0", "1": "r1", "2": "r2", "3": "r3", "4": "r4", "5": "r5", "6": "r6",
@@ -1616,7 +1616,7 @@ function drawShapes(mount) {
 function drawAge(mount) {
   const vs = AX.input_age && AX.input_age.values;
   if (!vs) return;
-  const LAB = { SameBlock: "same block", Within6: "≤ 6 blocks (~1 h)", Within144: "≤ 144 blocks (~1 day)", Older: "older" };
+  const LAB = { SameBlock: "same block", Within6: "1 to 5 blocks (~1 h)", Within144: "6 to 143 blocks (~1 day)", Older: "older" };
   const order = ["SameBlock", "Within6", "Within144", "Older"];
   const items = order.map(k => {
     const v = vs.find(x => x.value === k);

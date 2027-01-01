@@ -449,7 +449,7 @@ const EDGES_OUTPUT_VALUE_COUNT: &[f64] = &[0.0, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 
 const EDGES_SIGOP: &[f64] = &[0.0, 1.0, 4.0, 8.0, 16.0, 32.0, 80.0, 200.0, 800.0];
 
 const LABELS_ECDSA_SIGS: &[&str] = &["none", "one", "few", "many"];
-const LABELS_INPUT_AGE: &[&str] = &["same_block", "<=6", "<=144", "older", "indeterminate"];
+const LABELS_INPUT_AGE: &[&str] = &["same_block", "<6", "<144", "older", "indeterminate"];
 const LABELS_OUTPUT_STRUCTURE: &[&str] = &["single", "double", "multi", "unknown"];
 /// Sparse ranks from `feerate_rank`: 0..9, then tens 10..100; `u16::MAX` maps to "unknown".
 const LABELS_FEERATE_BUCKET: &[&str] = &[
