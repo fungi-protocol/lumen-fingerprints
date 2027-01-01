@@ -867,10 +867,15 @@ fn candidate_pubkey_bytes(txin: &bitcoin::TxIn) -> impl Iterator<Item = &[u8]> +
 }
 
 /// Scans scriptSig too: uncompressed keys are a legacy-era phenomenon.
-fn uncompressed_pubkey_class(tx: &Transaction) -> Tri {
+/// A taproot key is in neither form, and a taproot signature of 65 bytes can start with 0x04.
+fn uncompressed_pubkey_class(tx: &Transaction, block: &SourcedBlock) -> Tri {
     let mut saw_pubkey = false;
     let mut saw_uncompressed = false;
     for txin in &tx.input {
+        let spent = block.prevout(&txin.previous_output);
+        if spent.is_some_and(|p| p.script_pubkey.is_p2tr()) {
+            continue;
+        }
         for item in candidate_pubkey_bytes(txin) {
             if item.len() == 33 && (item[0] == 0x02 || item[0] == 0x03) {
                 saw_pubkey = true;
@@ -943,7 +948,7 @@ pub fn classify_tx(tx: &Transaction, block: &SourcedBlock) -> Option<Fingerprint
         output_types,
         low_r,
         sighash: sighash_class(&tx.input),
-        uncompressed_pubkey: uncompressed_pubkey_class(tx),
+        uncompressed_pubkey: uncompressed_pubkey_class(tx, block),
         op_return: tx.output.iter().any(|o| o.script_pubkey.is_op_return()),
         input_subtype: input_subtype_class(tx, block),
         low_s,
@@ -1387,6 +1392,17 @@ mod tests {
         let block = block_with(tx.clone(), EPOCH_TEST_HEIGHT);
         let v = classify_tx(&tx, &block).expect("classifiable");
         assert_eq!(v.uncompressed_pubkey, Tri::Yes);
+    }
+
+    #[test]
+    fn taproot_signature_with_explicit_sighash_is_not_an_uncompressed_pubkey() {
+        let mut sig = vec![0xab; 65];
+        sig[0] = 0x04;
+        let mut tx = taproot_key_path_tx();
+        tx.input[0].witness = bitcoin::Witness::from_slice(&[sig]);
+        let block = block_with_prevout_script(tx.clone(), EPOCH_TEST_HEIGHT, p2tr_spk());
+        let v = classify_tx(&tx, &block).expect("classifiable");
+        assert_eq!(v.uncompressed_pubkey, Tri::Indeterminate);
     }
 
     #[test]
