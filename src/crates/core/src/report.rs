@@ -95,7 +95,7 @@ pub struct FieldValueShare {
     pub share: f64,
 }
 
-/// `median`/`p90` are interpolated from the histogram; `min`/`max`/`mean` are exact.
+/// `median`/`p90` are interpolated from the histogram, and rounded down for whole counts; `min`/`max`/`mean` are exact.
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct Stats {
     pub min: f64,
@@ -733,7 +733,12 @@ fn field_report(name: &str, kind: &ColumnKind, agg: &FieldAgg) -> FieldReport {
                 hist,
             },
         ) => {
-            let stats = numeric_stats_from_hist(edges, *count, *sum, *min, *max, hist);
+            let mut stats = numeric_stats_from_hist(edges, *count, *sum, *min, *max, hist);
+            // Every other column counts whole things, so its estimates round down.
+            if !name.starts_with("feerate_") {
+                stats.median = stats.median.floor();
+                stats.p90 = stats.p90.floor();
+            }
             let total_hist: u64 = hist.iter().sum();
             let hist_out: Vec<HistBucket> = hist
                 .iter()
@@ -1948,6 +1953,22 @@ mod tests {
             "median must clamp to the exact max"
         );
         assert_eq!(stats_over.p90, 90.0, "p90 must clamp to the exact max");
+    }
+
+    #[test]
+    fn a_count_has_a_whole_median() {
+        let agg = FieldAgg::Numeric {
+            count: 10,
+            sum: 13.0,
+            min: 1.0,
+            max: 2.0,
+            hist: vec![0, 7, 3, 0],
+        };
+        let kind = ColumnKind::Numeric {
+            edges: &[1.0, 2.0, 3.0],
+        };
+        let stats = field_report("input_count", &kind, &agg).stats.unwrap();
+        assert_eq!((stats.median, stats.p90), (1.0, 2.0));
     }
 
     #[test]
