@@ -312,7 +312,8 @@ pub fn tx_shape(
     let tx_has_inscription = tx
         .input
         .iter()
-        .any(|i| has_inscription_envelope(&i.witness));
+        .zip(&input_types)
+        .any(|(i, t)| *t == OutputType::P2tr && has_inscription_envelope(&i.witness));
     let has_runestone = tx
         .output
         .iter()
@@ -2196,6 +2197,24 @@ mod tests {
         // 3 * (9 + 25 + 148)
         let p2pkh = ScriptBuf::new_p2pkh(&bitcoin::PubkeyHash::from_byte_array([0u8; 20]));
         assert_eq!(super::output_dust_threshold(&p2pkh), 546);
+    }
+
+    #[test]
+    fn only_a_taproot_input_carries_an_inscription() {
+        let envelope = vec![0x00, 0x63, 0x03, 0x6f, 0x72, 0x64, 0x00, 0x68];
+        let mut tx = crate::vector::tests_support::taproot_key_path_tx();
+        tx.input[0].witness = bitcoin::Witness::from_slice(&[envelope, vec![0xc0; 33]]);
+        let inscribed = |block| {
+            tx_shape(&tx, &block, &AuxFlags::default(), &BlockContext::default())
+                .has_inscription_envelope
+        };
+        use crate::vector::tests_support::{block_with, block_with_prevout_script, p2tr_spk};
+        assert!(!inscribed(block_with(tx.clone(), 900_000)));
+        assert!(inscribed(block_with_prevout_script(
+            tx.clone(),
+            900_000,
+            p2tr_spk()
+        )));
     }
 
     #[test]
