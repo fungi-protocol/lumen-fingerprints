@@ -267,7 +267,9 @@ pub fn tx_shape(
     let depths: Vec<u32> = tx
         .input
         .iter()
-        .filter_map(|i| taproot_script_path_depth(&i.witness))
+        .zip(&input_types)
+        .filter(|(_, t)| **t == OutputType::P2tr)
+        .filter_map(|(i, _)| taproot_script_path_depth(&i.witness))
         .collect();
     let taproot_max_merkle_depth = depths.iter().copied().max().unwrap_or(0);
     let taproot_script_path_input_count = depths.len() as u32;
@@ -312,7 +314,8 @@ pub fn tx_shape(
     let tx_has_inscription = tx
         .input
         .iter()
-        .any(|i| has_inscription_envelope(&i.witness));
+        .zip(&input_types)
+        .any(|(i, t)| *t == OutputType::P2tr && has_inscription_envelope(&i.witness));
     let has_runestone = tx
         .output
         .iter()
@@ -446,7 +449,7 @@ const EDGES_OUTPUT_VALUE_COUNT: &[f64] = &[0.0, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 
 const EDGES_SIGOP: &[f64] = &[0.0, 1.0, 4.0, 8.0, 16.0, 32.0, 80.0, 200.0, 800.0];
 
 const LABELS_ECDSA_SIGS: &[&str] = &["none", "one", "few", "many"];
-const LABELS_INPUT_AGE: &[&str] = &["same_block", "<=6", "<=144", "older", "indeterminate"];
+const LABELS_INPUT_AGE: &[&str] = &["same_block", "<6", "<144", "older", "indeterminate"];
 const LABELS_OUTPUT_STRUCTURE: &[&str] = &["single", "double", "multi", "unknown"];
 /// Sparse ranks from `feerate_rank`: 0..9, then tens 10..100; `u16::MAX` maps to "unknown".
 const LABELS_FEERATE_BUCKET: &[&str] = &[
@@ -1443,7 +1446,8 @@ fn tapscript_and_control(witness: &bitcoin::Witness) -> Option<(&[u8], &[u8])> {
     Some((items[control_idx - 1], items[control_idx]))
 }
 
-/// A control block is `33 + 32k` bytes for merkle depth `k`.
+/// A control block is `33 + 32k` bytes for merkle depth `k`. Only for a P2TR prevout:
+/// a P2WPKH witness also ends in 33 bytes, its public key.
 fn taproot_script_path_depth(witness: &bitcoin::Witness) -> Option<u32> {
     let (_tapscript, control) = tapscript_and_control(witness)?;
     let len = control.len();
@@ -2151,6 +2155,15 @@ mod tests {
     }
 
     #[test]
+    fn a_segwit_key_is_not_a_control_block() {
+        let mut tx = crate::vector::tests_support::taproot_key_path_tx();
+        tx.input[0].witness = bitcoin::Witness::from_slice(&[vec![0u8; 71], vec![2u8; 33]]);
+        let block = crate::vector::tests_support::block_with(tx.clone(), 900_000);
+        let shape = tx_shape(&tx, &block, &AuxFlags::default(), &BlockContext::default());
+        assert_eq!(shape.taproot_script_path_input_count, 0.0);
+    }
+
+    #[test]
     fn inscription_envelope_detection() {
         use bitcoin::Witness;
         let envelope = [0x00u8, 0x63, 0x03, 0x6f, 0x72, 0x64, 0x00, 0x01, 0x02]; // OP_FALSE OP_IF "ord"
@@ -2196,6 +2209,24 @@ mod tests {
         // 3 * (9 + 25 + 148)
         let p2pkh = ScriptBuf::new_p2pkh(&bitcoin::PubkeyHash::from_byte_array([0u8; 20]));
         assert_eq!(super::output_dust_threshold(&p2pkh), 546);
+    }
+
+    #[test]
+    fn only_a_taproot_input_carries_an_inscription() {
+        let envelope = vec![0x00, 0x63, 0x03, 0x6f, 0x72, 0x64, 0x00, 0x68];
+        let mut tx = crate::vector::tests_support::taproot_key_path_tx();
+        tx.input[0].witness = bitcoin::Witness::from_slice(&[envelope, vec![0xc0; 33]]);
+        let inscribed = |block| {
+            tx_shape(&tx, &block, &AuxFlags::default(), &BlockContext::default())
+                .has_inscription_envelope
+        };
+        use crate::vector::tests_support::{block_with, block_with_prevout_script, p2tr_spk};
+        assert!(!inscribed(block_with(tx.clone(), 900_000)));
+        assert!(inscribed(block_with_prevout_script(
+            tx.clone(),
+            900_000,
+            p2tr_spk()
+        )));
     }
 
     #[test]

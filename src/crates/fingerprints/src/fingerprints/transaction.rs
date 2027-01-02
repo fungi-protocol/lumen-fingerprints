@@ -157,13 +157,39 @@ pub fn nsequence_class(inputs: &[impl HasSequence]) -> NSequenceType {
     NSequenceType::MixedOther
 }
 
+/// The leaf versions BIP 341 recommends: no P2WPKH key or P2WSH script can start with one.
+fn is_leaf_version(byte: u8) -> bool {
+    matches!(
+        byte & 0xfe,
+        0x66 | 0x7e | 0x80 | 0x84 | 0x96 | 0x98 | 0xba | 0xbc | 0xbe | 0xc0..
+    )
+}
+
+/// A witness without its annex and, when the leaf version is a known one, without the tapscript
+/// and the control block: their lengths can pass for a signature's.
+fn script_arguments(items: &[Vec<u8>]) -> &[Vec<u8>] {
+    let spend = match items {
+        // a lone item is a signature, which can start with 0x50 too
+        [spend @ .., annex] if !spend.is_empty() && annex.first() == Some(&0x50) => spend,
+        _ => items,
+    };
+    match spend {
+        [arguments @ .., _tapscript, control]
+            if control.len() % 32 == 1 && control.len() > 32 && is_leaf_version(control[0]) =>
+        {
+            arguments
+        }
+        _ => spend,
+    }
+}
+
 /// Not the first witness item: P2WSH multisig witnesses lead with the empty
 /// `OP_CHECKMULTISIG` dummy.
 pub fn sighash_class(inputs: &[impl HasWitness + HasScriptSig]) -> SighashType {
     let mut seen: HashSet<SighashType> = HashSet::new();
     for input in inputs {
         let items = input.witness_items();
-        let witness_sig = items
+        let witness_sig = script_arguments(&items)
             .iter()
             .find(|item| matches!(item.len(), 64 | 65 | 68..=73))
             .cloned();
@@ -322,6 +348,48 @@ mod class_tests {
             sighash_class(&[Wit::witness(vec![vec![0u8; 64]]), Wit::witness(vec![acp])]),
             SighashType::Mixed
         );
+    }
+
+    #[test]
+    fn a_control_block_is_not_a_signature() {
+        let control = |len| {
+            let mut block = vec![0u8; len];
+            block[0] = 0xc0;
+            block
+        };
+        let class = |items| sighash_class(&[Wit::witness(items)]);
+        assert_eq!(class(vec![vec![0x51], control(65)]), SighashType::Na);
+        assert_eq!(class(vec![vec![0xac; 70], control(33)]), SighashType::Na);
+        for leaf_version in [0xbe, 0xc2] {
+            let future = [vec![leaf_version], vec![0; 64]].concat();
+            assert_eq!(class(vec![vec![0x51], future]), SighashType::Na);
+        }
+        assert_eq!(
+            class(vec![vec![0x51], control(65), vec![0x50; 64]]),
+            SighashType::Na
+        );
+        assert_eq!(
+            class(vec![vec![0; 64], vec![0xac; 34], control(65)]),
+            SighashType::TaprootDefault
+        );
+    }
+
+    #[test]
+    fn an_annex_is_no_signature() {
+        let class = |witness| {
+            sighash_class(&[Wit {
+                witness,
+                script_sig: Vec::new(),
+            }])
+        };
+        let annex = vec![0x50; 65];
+        let unknown_leaf = vec![0x52; 33];
+        assert_eq!(
+            class(vec![vec![0x51], unknown_leaf, annex.clone()]),
+            SighashType::Na
+        );
+        assert_eq!(class(vec![vec![0; 64], annex]), SighashType::TaprootDefault);
+        assert_eq!(class(vec![vec![0x50; 64]]), SighashType::TaprootDefault);
     }
 
     #[test]
